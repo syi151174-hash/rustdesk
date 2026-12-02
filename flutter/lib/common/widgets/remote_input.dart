@@ -93,6 +93,17 @@ class _RawTouchGestureDetectorRegionState
   double _mouseScrollIntegral = 0; // mouse scroll speed controller
   double _scale = 1;
 
+  // [PATCH two-finger-scroll] Some Android ROMs swallow three-finger swipes
+  // (AI assistant / split screen), so the stock "three fingers = wheel" gesture
+  // is unreachable. When the remote image fits the screen (nothing to pan),
+  // a vertical two-finger drag is translated into mouse wheel instead.
+  bool _twoFingerScrollMode = false;
+  bool _twoFingerScrollDecided = false;
+  double _twoFingerScrollDy = 0;
+  double _twoFingerAccDx = 0;
+  double _twoFingerAccDy = 0;
+  static const double _kTwoFingerScrollStep = 26.0;
+
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
 
@@ -449,6 +460,12 @@ class _RawTouchGestureDetectorRegionState
   // scale + pan event
   onTwoFingerScaleStart(ScaleStartDetails d) {
     _lastTapDownDetails = null;
+    // [PATCH two-finger-scroll] a fresh two-finger gesture: decide again.
+    _twoFingerScrollMode = false;
+    _twoFingerScrollDecided = false;
+    _twoFingerScrollDy = 0;
+    _twoFingerAccDx = 0;
+    _twoFingerAccDy = 0;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -488,6 +505,32 @@ class _RawTouchGestureDetectorRegionState
       }
     } else {
       // mobile
+      // [PATCH two-finger-scroll] Decide once per gesture whether this is a
+      // wheel drag or a canvas pan/zoom.
+      if (!_twoFingerScrollDecided) {
+        _twoFingerAccDx += d.focalPointDelta.dx.abs();
+        _twoFingerAccDy += d.focalPointDelta.dy.abs();
+        if (_twoFingerAccDx + _twoFingerAccDy >= 10.0) {
+          _twoFingerScrollDecided = true;
+          final fits = !ffi.canvasModel.imageOverflow.value;
+          _twoFingerScrollMode = fits &&
+              !ffi.ffiModel.isPeerAndroid &&
+              (d.scale - 1.0).abs() < 0.02 &&
+              _twoFingerAccDy > _twoFingerAccDx * 1.5;
+        }
+      }
+      if (_twoFingerScrollMode) {
+        _twoFingerScrollDy += d.focalPointDelta.dy;
+        while (_twoFingerScrollDy >= _kTwoFingerScrollStep) {
+          _twoFingerScrollDy -= _kTwoFingerScrollStep;
+          inputModel.scroll(1);
+        }
+        while (_twoFingerScrollDy <= -_kTwoFingerScrollStep) {
+          _twoFingerScrollDy += _kTwoFingerScrollStep;
+          inputModel.scroll(-1);
+        }
+        return;
+      }
       ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
       _scale = d.scale;
       ffi.canvasModel.panX(d.focalPointDelta.dx);
@@ -508,6 +551,12 @@ class _RawTouchGestureDetectorRegionState
     } else {
       // mobile
       _scale = 1;
+      // [PATCH two-finger-scroll] reset gesture decision state.
+      _twoFingerScrollMode = false;
+      _twoFingerScrollDecided = false;
+      _twoFingerScrollDy = 0;
+      _twoFingerAccDx = 0;
+      _twoFingerAccDy = 0;
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
