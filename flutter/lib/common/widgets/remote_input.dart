@@ -512,7 +512,13 @@ class _RawTouchGestureDetectorRegionState
         _twoFingerAccDy += d.focalPointDelta.dy.abs();
         if (_twoFingerAccDx + _twoFingerAccDy >= 10.0) {
           _twoFingerScrollDecided = true;
-          final fits = !ffi.canvasModel.imageOverflow.value;
+          // `imageOverflow` is only refreshed on resize / view-style change, so
+          // it goes stale after a pinch-zoom. Cross-check the live canvas scale
+          // against the view style's base scale: at fit they are equal, after
+          // zooming in canvas.scale is larger.
+          final cm = ffi.canvasModel;
+          final base = cm.viewStyle.scale > 0 ? cm.viewStyle.scale : 1.0;
+          final fits = !cm.imageOverflow.value && cm.scale <= base * 1.02;
           _twoFingerScrollMode = fits &&
               !ffi.ffiModel.isPeerAndroid &&
               (d.scale - 1.0).abs() < 0.02 &&
