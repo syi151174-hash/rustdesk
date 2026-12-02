@@ -1,0 +1,6 @@
+name: t-caller
+on:
+  workflow_dispatch:
+jobs:
+  call:
+    uses: ./.github/workflows/t-callee.yml
