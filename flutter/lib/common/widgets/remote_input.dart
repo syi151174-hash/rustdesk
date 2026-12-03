@@ -95,13 +95,9 @@ class _RawTouchGestureDetectorRegionState
 
   // [PATCH two-finger-scroll] Some Android ROMs swallow three-finger swipes
   // (AI assistant / split screen), so the stock "three fingers = wheel" gesture
-  // is unreachable. When the remote image fits the screen (nothing to pan),
-  // a vertical two-finger drag is translated into mouse wheel instead.
-  bool _twoFingerScrollMode = false;
-  bool _twoFingerScrollDecided = false;
+  // is unreachable. Two-finger drag therefore sends the mouse wheel by default;
+  // canvas pan/zoom is opt-in through `inputModel.canvasPanZoom`.
   double _twoFingerScrollDy = 0;
-  double _twoFingerAccDx = 0;
-  double _twoFingerAccDy = 0;
   static const double _kTwoFingerScrollStep = 26.0;
 
   // Workaround tap down event when two fingers are used to scale(mobile)
@@ -460,12 +456,8 @@ class _RawTouchGestureDetectorRegionState
   // scale + pan event
   onTwoFingerScaleStart(ScaleStartDetails d) {
     _lastTapDownDetails = null;
-    // [PATCH two-finger-scroll] a fresh two-finger gesture: decide again.
-    _twoFingerScrollMode = false;
-    _twoFingerScrollDecided = false;
+    // [PATCH two-finger-scroll] a fresh two-finger gesture starts from zero.
     _twoFingerScrollDy = 0;
-    _twoFingerAccDx = 0;
-    _twoFingerAccDy = 0;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -489,6 +481,25 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
 
+    // [PATCH two-finger-scroll] Mobile default: two fingers = mouse wheel.
+    // Canvas pan/zoom is opt-in via the switch in the gesture panel, because
+    // the stock "three fingers = wheel" gesture is unreachable on ROMs that
+    // intercept three-finger swipes, and most phone/tablet users never pan or
+    // zoom the canvas. This runs before the `canvasLocked` early-return so
+    // scrolling keeps working even when the canvas is locked.
+    if (!isDesktop && !isWebDesktop && !inputModel.canvasPanZoom.value) {
+      _twoFingerScrollDy += d.focalPointDelta.dy;
+      while (_twoFingerScrollDy >= _kTwoFingerScrollStep) {
+        _twoFingerScrollDy -= _kTwoFingerScrollStep;
+        inputModel.scroll(1);
+      }
+      while (_twoFingerScrollDy <= -_kTwoFingerScrollStep) {
+        _twoFingerScrollDy += _kTwoFingerScrollStep;
+        inputModel.scroll(-1);
+      }
+      return;
+    }
+
     if (canvasLocked) return;
 
     if ((isDesktop || isWebDesktop)) {
@@ -504,39 +515,7 @@ class _RawTouchGestureDetectorRegionState
                     .toJson()));
       }
     } else {
-      // mobile
-      // [PATCH two-finger-scroll] Decide once per gesture whether this is a
-      // wheel drag or a canvas pan/zoom.
-      if (!_twoFingerScrollDecided) {
-        _twoFingerAccDx += d.focalPointDelta.dx.abs();
-        _twoFingerAccDy += d.focalPointDelta.dy.abs();
-        if (_twoFingerAccDx + _twoFingerAccDy >= 10.0) {
-          _twoFingerScrollDecided = true;
-          // `imageOverflow` is only refreshed on resize / view-style change, so
-          // it goes stale after a pinch-zoom. Cross-check the live canvas scale
-          // against the view style's base scale: at fit they are equal, after
-          // zooming in canvas.scale is larger.
-          final cm = ffi.canvasModel;
-          final base = cm.viewStyle.scale > 0 ? cm.viewStyle.scale : 1.0;
-          final fits = !cm.imageOverflow.value && cm.scale <= base * 1.02;
-          _twoFingerScrollMode = fits &&
-              !ffi.ffiModel.isPeerAndroid &&
-              (d.scale - 1.0).abs() < 0.02 &&
-              _twoFingerAccDy > _twoFingerAccDx * 1.5;
-        }
-      }
-      if (_twoFingerScrollMode) {
-        _twoFingerScrollDy += d.focalPointDelta.dy;
-        while (_twoFingerScrollDy >= _kTwoFingerScrollStep) {
-          _twoFingerScrollDy -= _kTwoFingerScrollStep;
-          inputModel.scroll(1);
-        }
-        while (_twoFingerScrollDy <= -_kTwoFingerScrollStep) {
-          _twoFingerScrollDy += _kTwoFingerScrollStep;
-          inputModel.scroll(-1);
-        }
-        return;
-      }
+      // mobile: canvas pan/zoom mode
       ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
       _scale = d.scale;
       ffi.canvasModel.panX(d.focalPointDelta.dx);
@@ -557,12 +536,8 @@ class _RawTouchGestureDetectorRegionState
     } else {
       // mobile
       _scale = 1;
-      // [PATCH two-finger-scroll] reset gesture decision state.
-      _twoFingerScrollMode = false;
-      _twoFingerScrollDecided = false;
+      // [PATCH two-finger-scroll] reset the wheel accumulator.
       _twoFingerScrollDy = 0;
-      _twoFingerAccDx = 0;
-      _twoFingerAccDy = 0;
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
