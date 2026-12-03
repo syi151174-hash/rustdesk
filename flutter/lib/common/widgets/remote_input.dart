@@ -99,6 +99,9 @@ class _RawTouchGestureDetectorRegionState
   // canvas pan/zoom is opt-in through `inputModel.canvasPanZoom`.
   double _twoFingerScrollDy = 0;
   static const double _kTwoFingerScrollStep = 26.0;
+  // [PATCH two-finger-scroll] one-finger drag also scrolls by default.
+  bool _oneFingerScroll = false;
+  double _oneFingerScrollDy = 0;
 
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
@@ -196,6 +199,14 @@ class _RawTouchGestureDetectorRegionState
       // Using `_lastTapDownPositionForMouseMode` instead.
       if (shouldBlockMouseModeEvent()) {
         return;
+      }
+      // [PATCH two-finger-scroll] With drag-to-scroll the pointer no longer
+      // follows the finger, so a tap must first move the cursor to the tapped
+      // point before clicking (this is the "tap to position + click" model
+      // used by UU Remote and similar apps).
+      final tapPos = _lastTapDownPositionForMouseMode;
+      if (!inputModel.canvasPanZoom.value && tapPos != null) {
+        await ffi.cursorModel.move(tapPos.dx, tapPos.dy);
       }
       // Mobile, "Mouse mode"
       await inputModel.tap(MouseButtons.left);
@@ -366,6 +377,15 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    // [PATCH two-finger-scroll] Mobile default: a one-finger drag scrolls
+    // instead of moving the pointer / sending touch drags. Canvas pan/zoom and
+    // the stock semantics come back when `canvasPanZoom` is switched on.
+    _oneFingerScroll =
+        !isDesktop && !isWebDesktop && !inputModel.canvasPanZoom.value;
+    _oneFingerScrollDy = 0;
+    if (_oneFingerScroll) {
+      return;
+    }
     if (handleTouch) {
       if (lastTapDownDetails != null) {
         await ffi.cursorModel.move(lastTapDownDetails.localPosition.dx,
@@ -415,6 +435,19 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    // [PATCH two-finger-scroll] single-finger vertical drag sends the wheel.
+    if (_oneFingerScroll) {
+      _oneFingerScrollDy += d.delta.dy;
+      while (_oneFingerScrollDy >= _kTwoFingerScrollStep) {
+        _oneFingerScrollDy -= _kTwoFingerScrollStep;
+        inputModel.scroll(1);
+      }
+      while (_oneFingerScrollDy <= -_kTwoFingerScrollStep) {
+        _oneFingerScrollDy += _kTwoFingerScrollStep;
+        inputModel.scroll(-1);
+      }
+      return;
+    }
     if (ffi.cursorModel.shouldBlock(d.localPosition.dx, d.localPosition.dy)) {
       return;
     }
@@ -431,6 +464,9 @@ class _RawTouchGestureDetectorRegionState
 
   onOneFingerPanEnd(DragEndDetails d) async {
     _touchModePanStarted = false;
+    // [PATCH two-finger-scroll] reset the single-finger wheel accumulator.
+    _oneFingerScroll = false;
+    _oneFingerScrollDy = 0;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -451,6 +487,9 @@ class _RawTouchGestureDetectorRegionState
   // double-click problem on iPad with magic mouse.
   onOneFingerPanCancel() {
     _touchModePanStarted = false;
+    // [PATCH two-finger-scroll]
+    _oneFingerScroll = false;
+    _oneFingerScrollDy = 0;
   }
 
   // scale + pan event
