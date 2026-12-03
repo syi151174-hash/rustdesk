@@ -121,6 +121,30 @@ class _GestureHelpState extends State<GestureHelp> {
                           });
                         },
                       ),
+                      if (widget.inputModel != null)
+                        Transform.translate(
+                          offset: const Offset(-10.0, 0.0),
+                          child: Obx(() => Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Checkbox(
+                                    value:
+                                        widget.inputModel!.canvasPanZoom.value,
+                                    onChanged: (value) {
+                                      if (value == null) return;
+                                      widget.inputModel!
+                                          .setCanvasPanZoom(value);
+                                    },
+                                  ),
+                                  InkWell(
+                                    onTap: () => widget.inputModel!
+                                        .toggleCanvasPanZoom(),
+                                    child: Text(translate(
+                                        'Two-finger pans canvas (off: scroll)')),
+                                  ),
+                                ],
+                              )),
+                        ),
                       Transform.translate(
                         offset: const Offset(-10.0, 0.0),
                         child: Row(
