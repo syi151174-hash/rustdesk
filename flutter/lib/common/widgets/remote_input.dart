@@ -120,6 +120,13 @@ class _RawTouchGestureDetectorRegionState
   // Cache global position for onTap (which lacks position info).
   Offset? _lastTapDownGlobalPosition;
 
+  // [PATCH hold-to-drag] Long press arms a left-button drag: moving after the
+  // long press drags (text selection, window/slider dragging), releasing
+  // without moving still produces the context menu.
+  bool _longPressArmed = false;
+  bool _longPressMoved = false;
+  Offset _longPressAnchor = Offset.zero;
+
   FFI get ffi => widget.ffi;
   FfiModel get ffiModel => widget.ffiModel;
   InputModel get inputModel => widget.inputModel;
@@ -252,6 +259,9 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    // [PATCH hold-to-drag] a new press starts unarmed.
+    _longPressArmed = false;
+    _longPressMoved = false;
     if (handleTouch) {
       _lastPosOfDoubleTapDown = d.localPosition;
       _cacheLongPressPosition = d.localPosition;
@@ -271,6 +281,17 @@ class _RawTouchGestureDetectorRegionState
 
   onLongPressUp() async {
     if (isNotTouchBasedDevice()) {
+      return;
+    }
+    // [PATCH hold-to-drag] Decide on release: a drag (left button was pressed)
+    // or a plain long press (context menu).
+    if (_longPressArmed) {
+      _longPressArmed = false;
+      if (_longPressMoved) {
+        await inputModel.tapUp(MouseButtons.left);
+      } else {
+        await inputModel.tap(MouseButtons.right);
+      }
       return;
     }
     if (handleTouch) {
@@ -295,7 +316,13 @@ class _RawTouchGestureDetectorRegionState
           return;
         }
       }
-      await inputModel.tap(MouseButtons.right);
+      // [PATCH hold-to-drag] Do not fire the context menu yet: arm a drag and
+      // let onLongPressUp decide (moved => drag/selection, not moved => menu).
+      _longPressArmed = true;
+      _longPressMoved = false;
+      _longPressAnchor = handleTouch
+          ? _cacheLongPressPosition
+          : (_lastTapDownPositionForMouseMode ?? _cacheLongPressPosition);
     } else {
       // It's better to send a message to tell the controlled device that the long press event is triggered.
       // We're now using a `TimerTask` in `InputService.kt` to decide whether to trigger the long press event.
@@ -304,7 +331,21 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onLongPressMoveUpdate(LongPressMoveUpdateDetails d) async {
-    if (!ffiModel.isPeerMobile || isNotTouchBasedDevice()) {
+    if (isNotTouchBasedDevice()) {
+      return;
+    }
+    // [PATCH hold-to-drag] Long press + move = left button drag, which is what
+    // text selection / window & slider dragging need.
+    if (_longPressArmed && !ffi.ffiModel.isPeerMobile) {
+      if (!_longPressMoved) {
+        _longPressMoved = true;
+        await ffi.cursorModel.move(_longPressAnchor.dx, _longPressAnchor.dy);
+        await inputModel.tapDown(MouseButtons.left);
+      }
+      await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
+      return;
+    }
+    if (!ffiModel.isPeerMobile) {
       return;
     }
     if (handleTouch) {
@@ -377,6 +418,12 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    // [PATCH hold-to-drag] after a long press the finger drives a drag, not a
+    // scroll, so keep the one-finger pan out of the way.
+    if (_longPressArmed) {
+      _oneFingerScroll = false;
+      return;
+    }
     // [PATCH two-finger-scroll] Mobile default: a one-finger drag scrolls
     // instead of moving the pointer / sending touch drags. Canvas pan/zoom and
     // the stock semantics come back when `canvasPanZoom` is switched on.
@@ -433,6 +480,10 @@ class _RawTouchGestureDetectorRegionState
 
   onOneFingerPanUpdate(DragUpdateDetails d) async {
     if (isNotTouchBasedDevice()) {
+      return;
+    }
+    // [PATCH hold-to-drag] the long-press drag owns the movement.
+    if (_longPressArmed) {
       return;
     }
     // [PATCH two-finger-scroll] single-finger vertical drag sends the wheel.
