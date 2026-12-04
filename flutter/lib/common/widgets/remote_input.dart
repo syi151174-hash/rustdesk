@@ -431,6 +431,11 @@ class _RawTouchGestureDetectorRegionState
         !isDesktop && !isWebDesktop && !inputModel.canvasPanZoom.value;
     _oneFingerScrollDy = 0;
     if (_oneFingerScroll) {
+      // [PATCH scroll-at-finger] Put the pointer under the finger before the
+      // wheel events start, so the window being touched is the one that
+      // scrolls (UU Remote behaves this way). Without it the user has to tap
+      // once to move the cursor first.
+      await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
       return;
     }
     if (handleTouch) {
@@ -544,12 +549,17 @@ class _RawTouchGestureDetectorRegionState
   }
 
   // scale + pan event
-  onTwoFingerScaleStart(ScaleStartDetails d) {
+  onTwoFingerScaleStart(ScaleStartDetails d) async {
     _lastTapDownDetails = null;
     // [PATCH two-finger-scroll] a fresh two-finger gesture starts from zero.
     _twoFingerScrollDy = 0;
     if (isNotTouchBasedDevice()) {
       return;
+    }
+    // [PATCH scroll-at-finger] same idea for two fingers: park the pointer
+    // between the fingers so the wheel lands in the touched window.
+    if (!isDesktop && !isWebDesktop && !inputModel.canvasPanZoom.value) {
+      await ffi.cursorModel.move(d.localFocalPoint.dx, d.localFocalPoint.dy);
     }
     if (isSpecialHoldDragActive) {
       // Initialize the last focal point to calculate deltas manually.
