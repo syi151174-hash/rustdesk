@@ -1,6 +1,11 @@
 name: Build the flutter version of the RustDesk
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'flutter/lib/common/widgets/remote_input.dart'
+      - '.github/workflows/flutter-build.yml'
   workflow_call:
     inputs:
       upload-artifact:
